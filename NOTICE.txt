@@ -1,7 +1,7 @@
 NOTICE - SlowDNS
 ================
 
-Paket ini disusun untuk Rizki (rizki-18) sebagai paket pemasangan
+Paket ini disusun sebagai paket pemasangan
 server SlowDNS yang bisa dipakai semua aplikasi client DNSTT.
 
 Kredit perangkat lunak:
