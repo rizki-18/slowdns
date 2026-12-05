@@ -1,0 +1,31 @@
+NOTICE - SlowDNS Multi
+======================
+
+Paket ini disusun untuk Rizki (rizki-18) sebagai paket pemasangan
+server SlowDNS yang bisa dipakai semua aplikasi client DNSTT.
+
+Kredit perangkat lunak:
+
+1. dnstt
+   Basis server dalam paket ini adalah dnstt, perangkat lunak
+   open source untuk tunnel DNS oleh bamsoftware (David Fifield).
+   Situs resmi: https://www.bamsoftware.com/software/dnstt/
+   Versi basis yang dipakai: dnstt v1.20260501.0.
+   Lisensi mengikuti lisensi dnstt dari bamsoftware.
+
+2. Build server sc-fast22
+   Binary slowdns-server-linux-amd64 dan slowdns-server-linux-arm64
+   dalam paket ini adalah build dnstt dengan patch "sc-fast22"
+   oleh 1FORCR, diambil dari repo publik rizki-18/slowdns.
+   Patch ini menambahkan antara lain kunci aplikasi
+   (SLOWDNS_APP_LOCK) dan penyetelan KCP untuk jaringan seluler.
+
+3. Paket slowdns-multi
+   Installer (slowdns-multi.sh), panduan, dan susunan paket ini
+   dibuat untuk Rizki. Binary server di dalamnya tidak menyimpan
+   rahasia apa pun dan aman dibagikan; yang rahasia hanya file
+   server.key yang dibuat di masing-masing VPS saat pemasangan.
+   Jangan pernah membagikan server.key.
+
+Terima kasih kepada bamsoftware dan 1FORCR atas karya yang menjadi
+dasar paket ini.
