@@ -1,25 +1,28 @@
 #!/bin/bash
-# ==================================================
-# SlowDNS Multi - Server SlowDNS untuk Semua Aplikasi
-# Satu binary server (dnstt + patch sc-fast22) dengan
-# dua mode: Terbuka (semua aplikasi) dan Khusus
-# 1FTunnel (SLOWDNS_APP_LOCK=on).
+# Modul 20: Setup SlowDNS (DNSTT sc-fast22)
+#
+# Server SlowDNS (dnstt + patch sc-fast22) yang TERBUKA untuk
+# semua aplikasi client DNSTT: 1FTunnel, HTTP Custom, NPV Tunnel,
+# dan aplikasi sejenis. Tidak ada kunci aplikasi - server selalu
+# menerima semua aplikasi yang mendukung SlowDNS/DNSTT.
+# Jalur upstream SSH dipilih saat pemasangan:
+#   [1] Dropbear (127.0.0.1:109)
+#   [2] OpenSSH  (127.0.0.1:22)
 # Basis: dnstt oleh bamsoftware, build oleh 1FORCR.
-# ==================================================
 
+# --- PENGATURAN WARNA ---
 GREEN='\033[0;32m'
-YELLOW='\033[0;33m'
+YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m'
 
-REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/rizki-18/slowdns-multi/main}"
-CONF_DIR="/etc/slowdns-multi"
-CONF_FILE="$CONF_DIR/install.conf"
-BIN_PATH="/usr/local/bin/slowdns-multi"
-UNIT_PATH="/etc/systemd/system/slowdns-multi.service"
-NAMA_SERVICE="slowdns-multi"
+REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/rizki-18/slowdns/main}"
+CONF_DIR="/etc/slowdns"
+DOMAIN_FILE="$CONF_DIR/domain"
+BIN_PATH="/usr/local/bin/slowdns"
+UNIT_PATH="/etc/systemd/system/slowdns.service"
+NAMA_SERVICE="slowdns"
 PORT_DNSTT="5300"
-UPSTREAM="127.0.0.1:109"
 
 # ---------- fungsi bantu ----------
 
@@ -40,61 +43,41 @@ cek_root() {
     fi
 }
 
-baca_config() {
-    # Baca nilai dari install.conf tanpa mengeksekusinya. Hasil: $CFG_NS, $CFG_LOCK
+baca_domain() {
+    # Baca domain NS dari file /etc/slowdns/domain. Hasil: $CFG_NS
     CFG_NS=""
-    CFG_LOCK="off"
-    if [ -f "$CONF_FILE" ]; then
-        CFG_NS=$(grep '^NS_DOMAIN=' "$CONF_FILE" 2>/dev/null | head -n 1 | cut -d= -f2-)
-        CFG_LOCK=$(grep '^APP_LOCK=' "$CONF_FILE" 2>/dev/null | head -n 1 | cut -d= -f2-)
-        [ -z "$CFG_LOCK" ] && CFG_LOCK="off"
+    if [ -f "$DOMAIN_FILE" ]; then
+        CFG_NS=$(head -n 1 "$DOMAIN_FILE" 2>/dev/null | tr -d ' \t\r\n')
     fi
 }
 
-simpan_config() {
-    mkdir -p "$CONF_DIR"
-    cat > "$CONF_FILE" <<EOF
-NS_DOMAIN=$1
-APP_LOCK=$2
-PORT=$PORT_DNSTT
-UPSTREAM=$UPSTREAM
-EOF
-    chmod 644 "$CONF_FILE"
-}
-
-mode_dari_unit() {
-    # Cetak "on" bila unit memasang SLOWDNS_APP_LOCK=on, selain itu "off"
-    if [ -f "$UNIT_PATH" ] && grep -q '^Environment=SLOWDNS_APP_LOCK=on' "$UNIT_PATH"; then
-        echo "on"
-    else
-        echo "off"
+upstream_dari_unit() {
+    # Ambil alamat upstream dari baris ExecStart unit (kata terakhir).
+    if [ -f "$UNIT_PATH" ]; then
+        grep '^ExecStart=' "$UNIT_PATH" 2>/dev/null | head -n 1 | awk '{print $NF}'
     fi
 }
 
-teks_mode() {
-    if [ "$1" = "on" ]; then
-        echo "Khusus 1FTunnel (APP_LOCK on)"
-    else
-        echo "Terbuka - semua aplikasi (APP_LOCK off)"
-    fi
+nama_jalur() {
+    case "$1" in
+        127.0.0.1:109) echo "Dropbear (127.0.0.1:109)" ;;
+        127.0.0.1:22)  echo "OpenSSH (127.0.0.1:22)" ;;
+        *)             echo "$1" ;;
+    esac
 }
 
 # ---------- subcommand: status ----------
 
 perintah_status() {
     echo "=================================================="
-    echo "          STATUS SLOWDNS MULTI"
+    echo "          STATUS SLOWDNS"
     echo "=================================================="
-    baca_config
+    baca_domain
     if [ ! -f "$CONF_DIR/server.pub" ]; then
-        echo -e "${YELLOW}[!] SlowDNS Multi belum terpasang di server ini.${NC}"
+        echo -e "${YELLOW}[!] SlowDNS belum terpasang di server ini.${NC}"
         echo "    Jalankan installer tanpa argumen untuk memasang."
         exit 0
     fi
-    echo "Domain NS  : ${CFG_NS:-<tidak tercatat>}"
-    echo "Public Key : $(cat "$CONF_DIR/server.pub")"
-    echo "Mode Kunci : $(teks_mode "$(mode_dari_unit)")"
-    echo "Listen     : UDP $PORT_DNSTT -> $UPSTREAM (Dropbear)"
     if command -v systemctl >/dev/null 2>&1; then
         echo "Service    : $(systemctl is-active $NAMA_SERVICE 2>/dev/null) / $(systemctl is-enabled $NAMA_SERVICE 2>/dev/null)"
     fi
@@ -105,6 +88,12 @@ perintah_status() {
             echo -e "${YELLOW}Port UDP   : $PORT_DNSTT BELUM listen${NC}"
         fi
     fi
+    echo "Domain NS  : ${CFG_NS:-<tidak tercatat>}"
+    echo "Public Key : $(cat "$CONF_DIR/server.pub")"
+    local up
+    up=$(upstream_dari_unit)
+    echo "Upstream   : $(nama_jalur "${up:-<tidak tercatat>}")"
+    echo "Mode       : Terbuka (semua aplikasi)"
     echo "=================================================="
 }
 
@@ -127,7 +116,7 @@ perintah_cek_delegasi() {
         exit 1
     fi
     if [ -z "$domain" ]; then
-        baca_config
+        baca_domain
         domain="$CFG_NS"
     fi
     if [ -z "$domain" ]; then
@@ -198,49 +187,12 @@ perintah_cek_delegasi() {
     echo -e "${GREEN}Delegasi NS sehat. Server siap menerima koneksi SlowDNS.${NC}"
 }
 
-# ---------- subcommand: ganti mode ----------
-
-perintah_ganti_mode() {
-    # $1 = on (kunci, khusus 1FTunnel) / off (terbuka, semua aplikasi)
-    local target_mode="$1"
-    cek_root
-    if [ ! -f "$UNIT_PATH" ]; then
-        echo -e "${RED}[!] Unit $NAMA_SERVICE belum terpasang. Jalankan installer dulu.${NC}"
-        exit 1
-    fi
-    local mode_sekarang
-    mode_sekarang=$(mode_dari_unit)
-    if [ "$mode_sekarang" = "$target_mode" ]; then
-        echo -e "${YELLOW}[!] Mode saat ini sudah: $(teks_mode "$target_mode")${NC}"
-        exit 0
-    fi
-    if [ "$target_mode" = "on" ]; then
-        sed -i '/^Environment=GOGC=300/a Environment=SLOWDNS_APP_LOCK=on' "$UNIT_PATH"
-    else
-        sed -i '/^Environment=SLOWDNS_APP_LOCK=on/d' "$UNIT_PATH"
-    fi
-    baca_config
-    [ -n "$CFG_NS" ] && simpan_config "$CFG_NS" "$target_mode"
-    systemctl daemon-reload
-    systemctl restart "$NAMA_SERVICE"
-    sleep 2
-    if systemctl is-active --quiet "$NAMA_SERVICE"; then
-        echo -e "${GREEN}[OK] Mode diganti: $(teks_mode "$target_mode")${NC}"
-        if [ "$target_mode" = "on" ]; then
-            echo "    Log akan menampilkan: app lock on: only the 1FTunnel client is accepted"
-        fi
-    else
-        echo -e "${RED}[X] Service gagal jalan setelah ganti mode. Cek: journalctl -u $NAMA_SERVICE -n 30${NC}"
-        exit 1
-    fi
-}
-
 # ---------- installer utama ----------
 
 pasang() {
     cek_root
     echo "=================================================="
-    echo "   SLOWDNS MULTI - SERVER SLOWDNS SEMUA APLIKASI"
+    echo "   SETUP SLOWDNS (DNSTT) - SEMUA APLIKASI"
     echo "=================================================="
     echo ""
 
@@ -262,7 +214,7 @@ pasang() {
         apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null 2>&1
     fi
 
-    echo "[2] Mengunduh binary server dari repo slowdns-multi..."
+    echo "[2] Mengunduh binary server dari repo slowdns..."
     local tmpdir
     tmpdir=$(mktemp -d)
     if ! curl -fsSL -o "$tmpdir/$file_binary" "$REPO_RAW/$file_binary" || \
@@ -296,7 +248,7 @@ pasang() {
     if [ -z "$ns_domain" ] && [ -n "$1" ]; then
         ns_domain="$1"
     fi
-    baca_config
+    baca_domain
     if [ -z "$ns_domain" ] && [ -n "$CFG_NS" ]; then
         ns_domain="$CFG_NS"
         echo "    Memakai domain NS tersimpan: $ns_domain"
@@ -311,21 +263,30 @@ pasang() {
     fi
     echo -e "${GREEN}    Domain NS: $ns_domain${NC}"
 
-    echo "[7] Memilih mode kunci aplikasi..."
-    local app_lock="${APP_LOCK:-}"
-    if [ -z "$app_lock" ]; then
-        echo "    [1] Terbuka - semua aplikasi (1FTunnel, HTTP Custom,"
-        echo "                  NPV Tunnel, dan aplikasi DNSTT lain)"
-        echo "    [2] Khusus 1FTunnel - aplikasi lain ditolak"
-        tanya "    Pilih mode [1/2, Enter = 1]: "
+    echo "[7] Memilih jalur upstream SSH..."
+    local upstream="${UPSTREAM:-}" jalur=""
+    if [ -z "$upstream" ]; then
+        echo "    Pilih jalur upstream SSH:"
+        echo "    [1] Dropbear (port 109)"
+        echo "    [2] OpenSSH (port 22)"
+        tanya "    Pilih jalur [1/2, Enter = 1]: "
         case "$JAWABAN" in
-            2) app_lock="on" ;;
-            *) app_lock="off" ;;
+            2) upstream="127.0.0.1:22" ;;
+            1|"") upstream="127.0.0.1:109" ;;
+            *)
+                echo -e "${RED}[X] Pilihan jalur tidak valid!${NC}"
+                exit 1
+                ;;
         esac
     fi
-    echo -e "${GREEN}    Mode: $(teks_mode "$app_lock")${NC}"
+    jalur=$(nama_jalur "$upstream")
+    echo -e "${GREEN}    Jalur: $jalur${NC}"
 
-    echo "[8] Menyiapkan kunci server (keypair)..."
+    echo "[8] Menyimpan domain dan menyiapkan kunci server (keypair)..."
+    cat > "$DOMAIN_FILE" <<EOF
+$ns_domain
+EOF
+    chmod 644 "$DOMAIN_FILE"
     if [ -f "$CONF_DIR/server.key" ]; then
         echo "    server.key lama dipakai lagi (pubkey tidak berubah)."
     else
@@ -339,24 +300,19 @@ pasang() {
     chmod 644 "$CONF_DIR/server.pub"
 
     echo "[9] Menulis unit systemd $NAMA_SERVICE..."
-    local baris_lock=""
-    if [ "$app_lock" = "on" ]; then
-        baris_lock="Environment=SLOWDNS_APP_LOCK=on"
-    fi
     cat > "$UNIT_PATH" <<EOF
 [Unit]
-Description=SlowDNS Multi - server SlowDNS semua aplikasi (dnstt)
+Description=SlowDNS server (dnstt sc-fast22) - terbuka untuk semua aplikasi
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=$NAMA_SERVICE
-ExecStart=$BIN_PATH -udp :$PORT_DNSTT -privkey-file $CONF_DIR/server.key -mtu 1232 -record-queue 2048 $ns_domain $UPSTREAM
+ExecStart=$BIN_PATH -udp :$PORT_DNSTT -privkey-file $CONF_DIR/server.key -mtu 1232 -record-queue 2048 $ns_domain $upstream
 Environment=SLOWDNS_KCP_WINDOW=3072
 Environment=SLOWDNS_KCP_INTERVAL=10
 Environment=SLOWDNS_KCP_ACK_NODELAY=1
 Environment=GOGC=300
-$baris_lock
 ExecStartPost=+/bin/sh -c 'iptables -t nat -C PREROUTING -p udp --dport 53 -j REDIRECT --to-ports $PORT_DNSTT 2>/dev/null || iptables -t nat -I PREROUTING -p udp --dport 53 -j REDIRECT --to-ports $PORT_DNSTT'
 ExecStopPost=+/bin/sh -c 'iptables -t nat -D PREROUTING -p udp --dport 53 -j REDIRECT --to-ports $PORT_DNSTT 2>/dev/null || true'
 Restart=always
@@ -366,9 +322,6 @@ LimitNOFILE=65535
 [Install]
 WantedBy=multi-user.target
 EOF
-    # Baris Environment kosong (mode terbuka) dibersihkan supaya unit rapi
-    sed -i '/^$/N;/^\n$/D' "$UNIT_PATH"
-    simpan_config "$ns_domain" "$app_lock"
 
     echo "[10] Menjalankan service..."
     systemctl daemon-reload
@@ -386,16 +339,15 @@ EOF
     echo "=================================================="
     echo "Domain NS  : $ns_domain"
     echo "Public Key : $(cat "$CONF_DIR/server.pub")"
-    echo "Mode       : $(teks_mode "$app_lock")"
-    echo "Upstream   : Dropbear $UPSTREAM (UDP $PORT_DNSTT <- 53)"
+    echo "Jalur      : $jalur (UDP $PORT_DNSTT <- 53)"
+    echo "Mode       : Terbuka (semua aplikasi)"
     echo "=================================================="
     echo "Jangan lupa:"
     echo " - Record DNS: A <domain-host> -> IP VPS, NS $ns_domain"
     echo "   -> <domain-host>, Cloudflare DNS only (awan abu-abu)."
     echo " - UDP 53 harus terbuka di firewall penyedia VPS."
-    echo " - Cek delegasi : bash slowdns-multi.sh cek-delegasi"
-    echo " - Lihat status : bash slowdns-multi.sh status"
-    echo " - Ganti mode   : bash slowdns-multi.sh mode-terbuka / mode-kunci"
+    echo " - Cek delegasi : bash slowdns.sh cek-delegasi"
+    echo " - Lihat status : bash slowdns.sh status"
     echo "=================================================="
 }
 
@@ -407,12 +359,6 @@ case "$1" in
         ;;
     cek-delegasi)
         perintah_cek_delegasi "$2"
-        ;;
-    mode-terbuka)
-        perintah_ganti_mode "off"
-        ;;
-    mode-kunci)
-        perintah_ganti_mode "on"
         ;;
     ""|pasang|install)
         pasang "$2"
