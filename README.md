@@ -1,25 +1,17 @@
-# SlowDNS R18
+# SlowDNS R18VPN — susunan demux
 
-Pasangan client/server SlowDNS sendiri untuk R18VPN.
+Satu installer memasang tiga layanan yang memilah berdasarkan domain:
 
-- Qtype: TXT, DHCID, AAAA
-- Auto memilih resolver/qtype dengan ms handshake tercepat di awal
-- Qtype bisa dipilih manual di editor R18VPN: `auto`, `txt`, `dhcid`, `aaaa`
-- Server upstream bawaan Dropbear `127.0.0.1:109`
-- Port server UDP 5300, redirect UDP 53
+- **dnstt umum** (`slowdns`, UDP 5300): domain live, terbuka untuk semua aplikasi DNSTT. Pubkey di `/etc/slowdns/server.pub`.
+- **R18 staging** (`slowdns-r18`, UDP 5301): domain `staging.<live>`, pasangan R18VPN (qtype TXT/DHCID/AAAA). Key di `/etc/slowdns-r18/server.key`, isi ke kolom Key SlowDNS R18VPN.
+- **demux** (`r18dns-demux`, UDP 5353): menerima redirect UDP 53 (tunggal) dan memilah query staging ke 5301, live ke 5300.
 
-Pasang di VPS:
+Pasang di VPS (idempoten, aman dijalankan berulang):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rizki-18/slowdns/main/slowdns.sh -o slowdns.sh
 bash slowdns.sh
-```
-
-Status:
-
-```bash
 bash slowdns.sh status
 ```
 
-Domain NS harus didelegasikan ke VPS. Key yang tampil di status diisi ke kolom
-Key SlowDNS di R18VPN.
+Domain NS live dan `staging.<live>` harus didelegasikan ke VPS. Upstream bawaan Dropbear `127.0.0.1:109`. Binary amd64 terverifikasi SHA256SUMS; arm64 belum tersedia untuk dnstt/demux.
