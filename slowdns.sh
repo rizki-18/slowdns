@@ -32,7 +32,6 @@ keterangan() {
   echo "Port        : 53"
   echo "=============================================="
   echo "FT untuk aplikasi DNSTT umum, R18 khusus R18VPN."
-  echo "Key R18 rahasia, jangan disebar."
 }
 
 status() {
