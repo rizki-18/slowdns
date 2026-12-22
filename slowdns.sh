@@ -41,19 +41,15 @@ esac
 
 MODE="${SLOWDNS_MODE:-}"
 if [ -z "$MODE" ]; then
-  if [ -t 0 ] || [ -e /dev/tty ]; then
-    echo "Pilih mesin SlowDNS:"
-    echo "  [1] R18 saja (bawaan, satu Host-NS, pasangan R18VPN)"
-    echo "  [2] dnstt umum saja (terbuka untuk semua aplikasi)"
-    echo "  [3] Keduanya + demux (dua Host-NS)"
-    read -r -p "Pilihan [1]: " PILIH < /dev/tty || PILIH=""
-    case "${PILIH:-1}" in
-      1) MODE=r18 ;; 2) MODE=dnstt ;; 3) MODE=keduanya ;;
-      *) echo "Pilihan tidak sah."; exit 1 ;;
-    esac
-  else
-    MODE=r18
-  fi
+  echo "Pilih mesin SlowDNS:"
+  echo "  [1] R18 saja (bawaan, satu Host-NS, pasangan R18VPN)"
+  echo "  [2] dnstt umum saja (terbuka untuk semua aplikasi)"
+  echo "  [3] Keduanya + demux (dua Host-NS)"
+  read -r -p "Pilihan [1]: " PILIH || PILIH=""
+  case "${PILIH:-1}" in
+    1) MODE=r18 ;; 2) MODE=dnstt ;; 3) MODE=keduanya ;;
+    *) echo "Pilihan tidak sah."; exit 1 ;;
+  esac
 fi
 case "$MODE" in r18|dnstt|keduanya) ;; *) echo "SLOWDNS_MODE tidak sah: $MODE"; exit 1 ;; esac
 
@@ -61,7 +57,7 @@ DOMAIN="${SLOWDNS_DOMAIN:-}"
 [ -z "$DOMAIN" ] && [ -f "$CONF_R18/domain" ] && DOMAIN="$(head -n1 $CONF_R18/domain | tr -d ' \t\r\n')"
 case "$DOMAIN" in staging.*) DOMAIN="${DOMAIN#staging.}" ;; esac
 [ -z "$DOMAIN" ] && [ -f "$CONF_LIVE/domain" ] && DOMAIN="$(head -n1 $CONF_LIVE/domain | tr -d ' \t\r\n')"
-[ -z "$DOMAIN" ] && read -r -p "Domain NS (contoh ssh-ns.domainkamu.eu.cc): " DOMAIN < /dev/tty
+[ -z "$DOMAIN" ] && read -r -p "Domain NS (contoh ssh-ns.domainkamu.eu.cc): " DOMAIN
 case "$DOMAIN" in *.*) ;; *) echo "Domain NS tidak sah."; exit 1;; esac
 STAGING="${SLOWDNS_STAGING_DOMAIN:-staging.$DOMAIN}"
 if [ "$MODE" = keduanya ]; then DOMAIN_R18="$STAGING"; else DOMAIN_R18="$DOMAIN"; fi
