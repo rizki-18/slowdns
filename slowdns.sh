@@ -58,7 +58,8 @@ done
 iptables-save > "$BK/iptables.rules" 2>/dev/null || true
 
 id slowdns >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin slowdns
-mkdir -p "$CONF_LIVE" "$CONF_R18"; chmod 700 "$CONF_LIVE" "$CONF_R18"
+mkdir -p "$CONF_LIVE" "$CONF_R18"; chmod 700 "$CONF_R18"
+chown root:slowdns "$CONF_LIVE"; chmod 750 "$CONF_LIVE"
 install -m 755 "$TMP/slowdns-dnstt-linux-$ARCH" /usr/local/bin/slowdns
 install -m 755 "$TMP/slowdns-r18-linux-$ARCH" /usr/local/bin/slowdns-r18
 install -m 755 "$TMP/r18dns-demux-linux-$ARCH" /usr/local/bin/r18dns-demux
