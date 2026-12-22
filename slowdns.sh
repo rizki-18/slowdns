@@ -95,7 +95,7 @@ hapus_mesin() { # unit binary conf
   systemctl stop "$1" 2>/dev/null || true
   systemctl disable "$1" 2>/dev/null || true
   rm -f "/etc/systemd/system/$1.service" "$2"
-  [ -n "${3:-}" ] && rm -rf "$3"
+  if [ -n "${3:-}" ]; then rm -rf "$3"; fi
 }
 [ "$MODE" = r18 ] && { hapus_mesin slowdns /usr/local/bin/slowdns "$CONF_LIVE"; hapus_mesin slowdns-r18-demux /usr/local/bin/r18dns-demux; }
 [ "$MODE" = dnstt ] && { hapus_mesin slowdns-r18 /usr/local/bin/slowdns-r18 "$CONF_R18"; hapus_mesin slowdns-r18-demux /usr/local/bin/r18dns-demux; }
