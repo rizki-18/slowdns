@@ -1,17 +1,19 @@
-# SlowDNS R18VPN — satu Host-NS
+# SlowDNS R18VPN — FT + R18 Otomatis
 
-Satu installer, pilihan mesin saat install:
+Satu installer otomatis memasang **kedua mesin + demux**, tanpa
+pertanyaan pilihan mesin. Satu domain NS ditanyakan/dibaca:
 
-1. **R18 saja (bawaan)** — `slowdns-r18` UDP 5301, satu Host-NS,
-   pasangan R18VPN. Key di `/etc/slowdns-r18/server.key`, isi ke kolom
-   Key SlowDNS R18VPN (rahasia, jangan disebar). Redirect UDP 53 -> 5301.
-2. **dnstt umum saja** — `slowdns` UDP 5300, terbuka untuk semua aplikasi
-   DNSTT. Pubkey di `/etc/slowdns/server.pub`. Redirect UDP 53 -> 5300.
-3. **Keduanya + demux** — dnstt 5300 domain live, R18 5301 domain
-   `staging.<live>`, demux 5353 memilah akhiran. Redirect UDP 53 -> 5353.
+- **Ns FT** = `<domain>` — `slowdns` (dnstt umum) UDP 5300, terbuka
+  untuk semua aplikasi DNSTT. Key FT adalah pubkey di
+  `/etc/slowdns/server.pub`.
+- **Ns R18** = `r18.<domain>` — `slowdns-r18` UDP 5301, pasangan
+  R18VPN. Key R18 di `/etc/slowdns-r18/server.key` (rahasia, jangan
+  disebar).
+- **demux** UDP 5353 memilah akhiran Ns R18 ke mesin R18, selebihnya
+  ke FT. Redirect UDP 53 -> 5353, jadi Port untuk klien **53**.
 
-Pasang di VPS (idempoten, aman dijalankan berulang; berpindah pilihan
-membersihkan mesin yang tidak dipilih):
+Pasang di VPS (idempoten, aman dijalankan berulang; install ulang
+mempertahankan kedua key):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rizki-18/slowdns/main/slowdns.sh -o slowdns.sh
@@ -19,8 +21,13 @@ bash slowdns.sh
 bash slowdns.sh status
 ```
 
-Non-interaktif: `SLOWDNS_MODE=r18|dnstt|keduanya SLOWDNS_DOMAIN=ssh-ns.domainkamu.eu.cc bash slowdns.sh`.
+Non-interaktif: `SLOWDNS_DOMAIN=ssh-ns.domainkamu.eu.cc bash slowdns.sh`.
 
-Domain NS harus didelegasikan ke VPS. Upstream bawaan Dropbear
+Sesudah instalasi berhasil installer menampilkan keterangan
+Ns FT, Ns R18, Key FT, Key R18, dan Port 53.
+
+Domain NS dan subdomain `r18.`-nya harus didelegasikan ke VPS.
+Domain lama `staging.<domain>` dikenali dan dipindah menjadi
+`r18.<domain>` tanpa mengganti key. Upstream bawaan Dropbear
 `127.0.0.1:109`. Binary amd64 terverifikasi SHA256SUMS; arm64 belum
 tersedia untuk dnstt/demux.

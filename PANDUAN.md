@@ -1,14 +1,21 @@
-# Panduan SlowDNS R18VPN (satu Host-NS)
+# Panduan SlowDNS R18VPN (FT + R18 otomatis)
 
-Lihat README.md untuk pilihan mesin. Bawaan installer adalah **R18 saja**:
-satu Host-NS untuk R18VPN, tanpa dnstt umum dan tanpa demux.
+Installer otomatis memasang kedua mesin + demux, tanpa pilihan mesin.
+Satu domain NS yang diisi menghasilkan dua Ns:
 
-- Delegasikan domain NS ke VPS, jalankan `bash slowdns.sh`, pilih
-  [1] R18 saja, isi domain NS.
-- R18VPN: Domain NS = domain yang diisi, Key = isi
-  `/etc/slowdns-r18/server.key` (rahasia, jangan disebar).
-- `bash slowdns.sh status` menampilkan mesin yang terpasang saja.
-- Cek layanan: `systemctl status slowdns-r18`.
-- Redirect UDP 53 hanya satu, ke 5301. Jangan menambah redirect lain.
-- Pilihan [2] dnstt umum saja dan [3] keduanya+demux tersedia bila
-  server juga melayani aplikasi DNSTT lain.
+- **Ns FT** = domain yang diisi, untuk aplikasi DNSTT umum.
+  Key FT = isi `/etc/slowdns/server.pub`.
+- **Ns R18** = `r18.` + domain yang diisi, khusus R18VPN.
+  Key R18 = isi `/etc/slowdns-r18/server.key` (rahasia, jangan disebar).
+- **Port** = 53 untuk keduanya.
+
+Langkah:
+
+- Delegasikan domain NS dan subdomain `r18.`-nya ke VPS.
+- Jalankan `bash slowdns.sh`, isi domain NS bila ditanyakan.
+- Salin keterangan akhir instalasi: Ns FT, Ns R18, Key FT, Key R18, Port.
+- `bash slowdns.sh status` menampilkan keterangan dan keadaan layanan.
+- Cek layanan: `systemctl status slowdns slowdns-r18 slowdns-r18-demux`.
+- Redirect UDP 53 hanya satu, ke demux 5353. Jangan menambah redirect lain.
+- Install ulang mempertahankan kedua key; domain lama
+  `staging.<domain>` dipindah menjadi `r18.<domain>`.

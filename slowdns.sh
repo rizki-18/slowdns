@@ -1,12 +1,15 @@
 #!/bin/bash
-# SlowDNS resmi R18VPN — satu host NS, pilihan mesin saat install:
-#   1) R18 saja (bawaan): slowdns-r18 UDP 5301, domain NS tunggal,
-#      pasangan R18VPN, redirect UDP 53 -> 5301.
-#   2) dnstt umum saja  : slowdns UDP 5300, terbuka untuk semua aplikasi,
-#      redirect UDP 53 -> 5300.
-#   3) Keduanya + demux : dnstt 5300 domain live, R18 5301 domain
-#      staging.<live>, demux 5353 memilah akhiran, redirect 53 -> 5353.
-# Non-interaktif: SLOWDNS_MODE=r18|dnstt|keduanya SLOWDNS_DOMAIN=ssh-ns...
+# SlowDNS resmi R18VPN — otomatis memasang kedua mesin + demux:
+#   FT (dnstt umum) : slowdns UDP 5300, Ns FT = <domain>,
+#      terbuka untuk semua aplikasi DNSTT.
+#   R18             : slowdns-r18 UDP 5301, Ns R18 = r18.<domain>,
+#      pasangan R18VPN.
+#   demux           : r18dns-demux UDP 5353 memilah akhiran Ns R18
+#      ke R18, selebihnya ke FT. Redirect UDP 53 -> 5353.
+# Satu domain NS ditanyakan/dibaca; install ulang mempertahankan
+# kedua key. Domain lama staging.<domain> dikenali dan dipindah
+# menjadi r18.<domain> tanpa mengganti key.
+# Non-interaktif: SLOWDNS_DOMAIN=ssh-ns...
 set -euo pipefail
 REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/rizki-18/slowdns/main}"
 CONF_LIVE=/etc/slowdns
@@ -15,20 +18,34 @@ UPSTREAM="${SLOWDNS_UPSTREAM:-127.0.0.1:109}"
 
 [ "$(id -u)" = "0" ] || { echo "Jalankan sebagai root."; exit 1; }
 
+keterangan() {
+  local ns_ft ns_r18
+  ns_ft="$(cat $CONF_LIVE/domain 2>/dev/null || echo '-')"
+  ns_r18="$(cat $CONF_R18/domain 2>/dev/null || echo '-')"
+  echo "=============================================="
+  echo "           SlowDNS FT + R18 Terpasang"
+  echo "=============================================="
+  echo "Ns FT     : $ns_ft"
+  echo "Ns R18  : $ns_r18"
+  echo "Key FT   : $(cat $CONF_LIVE/server.pub 2>/dev/null || echo '-')"
+  echo "Key R18 : $(cat $CONF_R18/server.key 2>/dev/null || echo '-')"
+  echo "Port        : 53"
+  echo "=============================================="
+  echo "FT untuk aplikasi DNSTT umum, R18 khusus R18VPN."
+  echo "Key R18 rahasia, jangan disebar."
+}
+
 status() {
   local ada=0
-  if [ -f /etc/systemd/system/slowdns-r18.service ]; then
+  if [ -f /etc/systemd/system/slowdns.service ] || [ -f /etc/systemd/system/slowdns-r18.service ]; then
     ada=1
-    echo "SlowDNS R18: $(systemctl is-active slowdns-r18 2>/dev/null || echo mati)  Host-NS $(cat $CONF_R18/domain 2>/dev/null || echo '-')  port 5301"
-    echo "Key R18 ada di $CONF_R18/server.key (isi ke kolom Key SlowDNS R18VPN, jangan disebar)"
-  fi
-  if [ -f /etc/systemd/system/slowdns.service ]; then
-    ada=1
-    echo "dnstt umum : $(systemctl is-active slowdns 2>/dev/null || echo mati)  Host-NS $(cat $CONF_LIVE/domain 2>/dev/null || echo '-')  port 5300"
-    echo "Pubkey dnstt: $(cat $CONF_LIVE/server.pub 2>/dev/null || echo '-')"
-  fi
-  if [ -f /etc/systemd/system/slowdns-r18-demux.service ]; then
-    echo "demux      : $(systemctl is-active slowdns-r18-demux 2>/dev/null || echo mati)  port 5353 (redirect UDP 53)"
+    keterangan
+    [ -f /etc/systemd/system/slowdns.service ] && \
+      echo "FT    : $(systemctl is-active slowdns 2>/dev/null || echo mati)  port 5300"
+    [ -f /etc/systemd/system/slowdns-r18.service ] && \
+      echo "R18   : $(systemctl is-active slowdns-r18 2>/dev/null || echo mati)  port 5301"
+    [ -f /etc/systemd/system/slowdns-r18-demux.service ] && \
+      echo "demux : $(systemctl is-active slowdns-r18-demux 2>/dev/null || echo mati)  port 5353 (redirect UDP 53)"
   fi
   [ "$ada" = 1 ] || echo "SlowDNS belum terpasang."
 }
@@ -39,38 +56,24 @@ case "${1:-install}" in
   *) echo "Pakai: $0 [install|status]"; exit 1 ;;
 esac
 
-MODE="${SLOWDNS_MODE:-}"
-if [ -z "$MODE" ]; then
-  echo "Pilih mesin SlowDNS:"
-  echo "  [1] R18 saja (bawaan, satu Host-NS, pasangan R18VPN)"
-  echo "  [2] dnstt umum saja (terbuka untuk semua aplikasi)"
-  echo "  [3] Keduanya + demux (dua Host-NS)"
-  read -r -p "Pilihan [1]: " PILIH || PILIH=""
-  case "${PILIH:-1}" in
-    1) MODE=r18 ;; 2) MODE=dnstt ;; 3) MODE=keduanya ;;
-    *) echo "Pilihan tidak sah."; exit 1 ;;
-  esac
-fi
-case "$MODE" in r18|dnstt|keduanya) ;; *) echo "SLOWDNS_MODE tidak sah: $MODE"; exit 1 ;; esac
-
+# Otomatis kedua mesin + demux, tanpa pertanyaan pilihan mesin.
 DOMAIN="${SLOWDNS_DOMAIN:-}"
-[ -z "$DOMAIN" ] && [ -f "$CONF_R18/domain" ] && DOMAIN="$(head -n1 $CONF_R18/domain | tr -d ' \t\r\n')"
-case "$DOMAIN" in staging.*) DOMAIN="${DOMAIN#staging.}" ;; esac
 [ -z "$DOMAIN" ] && [ -f "$CONF_LIVE/domain" ] && DOMAIN="$(head -n1 $CONF_LIVE/domain | tr -d ' \t\r\n')"
+[ -z "$DOMAIN" ] && [ -f "$CONF_R18/domain" ] && DOMAIN="$(head -n1 $CONF_R18/domain | tr -d ' \t\r\n')"
+# Kenali awalan lama staging. dan awalan baru r18.; domain utama tanpa awalan.
+case "$DOMAIN" in staging.*) DOMAIN="${DOMAIN#staging.}" ;; r18.*) DOMAIN="${DOMAIN#r18.}" ;; esac
 [ -z "$DOMAIN" ] && read -r -p "Domain NS (contoh ssh-ns.domainkamu.eu.cc): " DOMAIN
+case "$DOMAIN" in staging.*) DOMAIN="${DOMAIN#staging.}" ;; r18.*) DOMAIN="${DOMAIN#r18.}" ;; esac
 case "$DOMAIN" in *.*) ;; *) echo "Domain NS tidak sah."; exit 1;; esac
-STAGING="${SLOWDNS_STAGING_DOMAIN:-staging.$DOMAIN}"
-if [ "$MODE" = keduanya ]; then DOMAIN_R18="$STAGING"; else DOMAIN_R18="$DOMAIN"; fi
+DOMAIN_R18="${SLOWDNS_R18_DOMAIN:-r18.$DOMAIN}"
+case "$DOMAIN_R18" in staging.*) DOMAIN_R18="r18.${DOMAIN_R18#staging.}" ;; esac
 
 case "$(uname -m)" in
   x86_64|amd64) ARCH=amd64 ;;
   aarch64|arm64) ARCH=arm64 ;;
   *) echo "Arsitektur tidak didukung: $(uname -m)"; exit 1 ;;
 esac
-FILES=""
-[ "$MODE" != r18 ] && FILES="$FILES slowdns-dnstt-linux-$ARCH"
-[ "$MODE" != dnstt ] && FILES="$FILES slowdns-r18-linux-$ARCH"
-[ "$MODE" = keduanya ] && FILES="$FILES r18dns-demux-linux-$ARCH"
+FILES="slowdns-dnstt-linux-$ARCH slowdns-r18-linux-$ARCH r18dns-demux-linux-$ARCH"
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 curl -fsSL --retry 3 -o "$TMP/SHA256SUMS" "$REPO_RAW/SHA256SUMS"
@@ -90,17 +93,7 @@ done
 [ -d "$CONF_R18" ] && cp -a "$CONF_R18" "$BK/etc-slowdns-r18" || true
 iptables-save > "$BK/iptables.rules" 2>/dev/null || true
 
-# Bersihkan mesin yang tidak dipilih (berpindah pilihan tidak menyisakan sisa).
-hapus_mesin() { # unit binary conf
-  systemctl stop "$1" 2>/dev/null || true
-  systemctl disable "$1" 2>/dev/null || true
-  rm -f "/etc/systemd/system/$1.service" "$2"
-  if [ -n "${3:-}" ]; then rm -rf "$3"; fi
-}
-[ "$MODE" = r18 ] && { hapus_mesin slowdns /usr/local/bin/slowdns "$CONF_LIVE"; hapus_mesin slowdns-r18-demux /usr/local/bin/r18dns-demux; }
-[ "$MODE" = dnstt ] && { hapus_mesin slowdns-r18 /usr/local/bin/slowdns-r18 "$CONF_R18"; hapus_mesin slowdns-r18-demux /usr/local/bin/r18dns-demux; }
-
-if [ "$MODE" != r18 ]; then
+if true; then # FT (dnstt umum)
   id slowdns >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin slowdns
   mkdir -p "$CONF_LIVE"; chown root:slowdns "$CONF_LIVE"; chmod 750 "$CONF_LIVE"
   install -m 755 "$TMP/slowdns-dnstt-linux-$ARCH" /usr/local/bin/slowdns
@@ -131,7 +124,7 @@ WantedBy=multi-user.target
 EOF
 fi
 
-if [ "$MODE" != dnstt ]; then
+if true; then # R18
   mkdir -p "$CONF_R18"; chmod 700 "$CONF_R18"
   install -m 755 "$TMP/slowdns-r18-linux-$ARCH" /usr/local/bin/slowdns-r18
   printf '%s\n' "$DOMAIN_R18" > "$CONF_R18/domain"
@@ -154,16 +147,16 @@ WantedBy=multi-user.target
 EOF
 fi
 
-if [ "$MODE" = keduanya ]; then
+if true; then # demux
   install -m 755 "$TMP/r18dns-demux-linux-$ARCH" /usr/local/bin/r18dns-demux
   cat > /etc/systemd/system/slowdns-r18-demux.service <<EOF
 [Unit]
-Description=SlowDNS R18 DNS demux staging/live
+Description=SlowDNS R18 DNS demux r18/FT
 After=network-online.target slowdns.service slowdns-r18.service
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/r18dns-demux -listen :5353 -staging-suffix $STAGING -staging 127.0.0.1:5301 -live 127.0.0.1:5300
+ExecStart=/usr/local/bin/r18dns-demux -listen :5353 -staging-suffix $DOMAIN_R18 -staging 127.0.0.1:5301 -live 127.0.0.1:5300
 Restart=always
 RestartSec=3
 LimitNOFILE=65535
@@ -172,13 +165,9 @@ LimitNOFILE=65535
 WantedBy=multi-user.target
 EOF
   PORT=5353; UNITS="slowdns slowdns-r18 slowdns-r18-demux"
-elif [ "$MODE" = r18 ]; then
-  PORT=5301; UNITS="slowdns-r18"
-else
-  PORT=5300; UNITS="slowdns"
 fi
 
-# Redirect tunggal UDP 53 -> port mesin terpilih, idempoten.
+# Redirect tunggal UDP 53 -> demux, idempoten.
 for p in 5300 5301 5353; do
   while iptables -t nat -C PREROUTING -p udp --dport 53 -j REDIRECT --to-ports "$p" 2>/dev/null; do
     iptables -t nat -D PREROUTING -p udp --dport 53 -j REDIRECT --to-ports "$p"
@@ -195,5 +184,5 @@ systemctl enable $UNITS >/dev/null
 systemctl restart $UNITS
 sleep 2
 systemctl is-active $UNITS
-echo "SlowDNS terpasang (mode: $MODE). Backup: $BK"
+echo "SlowDNS FT + R18 + demux terpasang. Backup: $BK"
 status
