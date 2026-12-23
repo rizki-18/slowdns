@@ -29,5 +29,5 @@ Ns FT, Ns R18, Key FT, Key R18, dan Port 53.
 Domain NS dan subdomain `r18.`-nya harus didelegasikan ke VPS.
 Domain lama `staging.<domain>` dikenali dan dipindah menjadi
 `r18.<domain>` tanpa mengganti key. Upstream bawaan Dropbear
-`127.0.0.1:109`. Binary amd64 terverifikasi SHA256SUMS; arm64 belum
-tersedia untuk dnstt/demux.
+`127.0.0.1:109`. Binary amd64 dan dnstt arm64 terverifikasi SHA256SUMS; arm64
+belum tersedia untuk r18/demux.
