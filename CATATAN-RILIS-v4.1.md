@@ -45,3 +45,22 @@ Dropbear saat Data/Poll pertama. Sebelumnya tiap probe menumpuk
 koneksi unauthenticated dari 127.0.0.1 sampai batas per-IP
 Dropbear penuh, lalu koneksi data ditutup tanpa banner SSH.
 Sesi probe dan sesi tertutup kini dibersihkan dalam 1 menit.
+
+## v4.3 (pasangan R18VPN v1.6.61)
+
+Peningkatan kecepatan SlowDNS R18, wire TIDAK berubah dan
+kompatibel dua arah dengan v4.2/v1.6.60:
+
+- DHCID masuk mode auto dan qtype berkapasitas besar (TXT/DHCID
+  420 B) diutamakan di atas AAAA (90 B). Sebelumnya jaringan yang
+  memblokir TXT jatuh ke AAAA walau DHCID hidup.
+- Poll downstream paralel 4x dengan offset; poll segera sesudah
+  data upstream (ping diam lab 584 -> 77 ms @RTT 40 ms).
+- Cap antrean kedua ujung + pangkas buffer server; chunk
+  upstream dinamis maks 92 B.
+- Lab RTT 40 ms, auto dengan TXT diblokir (kondisi lapangan):
+  downstream 2,12 -> 32,56 KiB/s, upstream 13,1 -> 19,7 KiB/s,
+  ping di belakang bulk 32 KiB 15,0 -> 2,1 dtk. Angka lapangan
+  bergantung resolver/operator.
+- Naikkan server dan aplikasi bersamaan untuk kecepatan penuh;
+  config lama (key/domain) tetap berlaku.
