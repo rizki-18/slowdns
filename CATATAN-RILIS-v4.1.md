@@ -64,3 +64,26 @@ kompatibel dua arah dengan v4.2/v1.6.60:
   bergantung resolver/operator.
 - Naikkan server dan aplikasi bersamaan untuk kecepatan penuh;
   config lama (key/domain) tetap berlaku.
+
+## v4.4 (pasangan R18VPN v1.6.62)
+
+Ember besar downstream SlowDNS R18:
+
+- Jawaban poll downstream diperbesar: total jawaban maks
+  1100 B (termasuk question), payload ember DHCID 871 B dan
+  TXT 512 B, menggantikan cap lama 420 B untuk klien baru.
+  Record ember berindeks sehingga tahan pengacakan urutan
+  record oleh resolver; AAAA tidak berubah.
+- Ember hanya diberikan ke klien yang memberi penanda
+  kemampuan (R18VPN v1.6.62+) dengan EDNS cukup besar pada
+  qtype TXT/DHCID. Klien lama tidak berpenanda dan tetap
+  menerima format/cap 420 B persis seperti v4.3, jadi server
+  v4.4 kompatibel dengan aplikasi lama.
+- Bila jalur resolver/operator memotong jawaban besar,
+  probe/sesi otomatis turun kembali ke cap 420 B dan koneksi
+  tetap jalan (fallback 420).
+- Lab RTT 40 ms, downstream 256 KiB hash cocok: DHCID
+  36,5 -> 69,2 KiB/s, TXT ember 43,6 KiB/s; ping tidak
+  memburuk. Angka lapangan bergantung resolver/operator.
+- Naikkan server dan aplikasi bersamaan untuk ember besar;
+  config lama (key/domain) tetap berlaku.
