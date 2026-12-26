@@ -10,8 +10,8 @@
 # kedua key. Domain lama staging.<domain> dikenali dan dipindah
 # menjadi r18.<domain> tanpa mengganti key.
 # Non-interaktif: SLOWDNS_DOMAIN=ssh-ns...
-# Generasi R18 v4.1: protokol R18 tidak kompatibel dengan
-# generasi lama; klien R18 wajib R18VPN v1.6.59+. Naikkan
+# Generasi R18 v4.2: protokol R18 tidak kompatibel dengan
+# generasi lama; klien R18 wajib R18VPN v1.6.60+. Naikkan
 # aplikasi dan server bersamaan. Key/domain lama tetap dipakai.
 set -euo pipefail
 REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/rizki-18/slowdns/main}"
@@ -35,7 +35,7 @@ keterangan() {
   echo "Port        : 53"
   echo "=============================================="
   echo "FT untuk aplikasi DNSTT umum, R18 khusus R18VPN."
-  echo "R18 generasi v4.1: wajib R18VPN v1.6.59+."
+  echo "R18 generasi v4.2: wajib R18VPN v1.6.60+."
 }
 
 status() {

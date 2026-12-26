@@ -27,3 +27,21 @@ memasang yang baru. Untuk rollback, kembalikan binary
 `slowdns-r18` dari folder backup tersebut lalu
 `systemctl restart slowdns-r18`, dan pakai kembali aplikasi
 versi sebelumnya.
+
+## v4.2 (perbaikan AAAA)
+
+Resolver publik mengacak urutan record AAAA sehingga respons
+downstream gagal autentikasi dan koneksi R18 via AAAA putus.
+v4.2 memberi indeks pada tiap record AAAA, poll tetap jalan saat
+upstream belum ter-ACK, dan chunk ekor tumpang-tindih tidak
+dibuang. Khusus qtype AAAA, server v4.2 wajib dipasangkan
+dengan R18VPN v1.6.60+; TXT/DHCID tidak berubah.
+
+
+## Perbaikan sesi probe (v4.2 final)
+
+Probe scanner tidak lagi mendial target: server baru mendial
+Dropbear saat Data/Poll pertama. Sebelumnya tiap probe menumpuk
+koneksi unauthenticated dari 127.0.0.1 sampai batas per-IP
+Dropbear penuh, lalu koneksi data ditutup tanpa banner SSH.
+Sesi probe dan sesi tertutup kini dibersihkan dalam 1 menit.
