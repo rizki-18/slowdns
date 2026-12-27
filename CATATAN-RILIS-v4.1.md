@@ -87,3 +87,29 @@ Ember besar downstream SlowDNS R18:
   memburuk. Angka lapangan bergantung resolver/operator.
 - Naikkan server dan aplikasi bersamaan untuk ember besar;
   config lama (key/domain) tetap berlaku.
+
+## v4.5 (pasangan R18VPN v1.6.63) — qtype gabungan
+
+Kedua mesin kini melayani daftar qtype yang sama:
+
+- Mesin R18 naik ke generasi v4.5 dan mesin FT (dnstt) diganti
+  fork dnstt; keduanya melayani qtype Auto/TXT/DHCID/AAAA/NULL/
+  NS/CNAME/MX/SRV/A. Satu daftar Query di aplikasi berlaku untuk
+  kedua mesin, tanpa pilihan yang dimatikan berdasarkan key.
+- Jawaban berindeks sehingga tahan pengacakan urutan record oleh
+  resolver; ember besar downstream v4.4 (total jawaban maks
+  1100 B, fallback otomatis 420 B) tetap dipertahankan.
+- Kompatibel klien lama: qtype dan format lama (TXT/DHCID/AAAA,
+  cap 420 untuk klien tanpa penanda ember) tetap jalan persis,
+  jadi aplikasi lama tidak putus oleh server v4.5.
+- Qtype baru (NULL/NS/CNAME/MX/SRV/A, dan qtype selain TXT di
+  mesin FT) butuh R18VPN **v1.6.63+**. Naikkan server dan
+  aplikasi bersamaan untuk qtype baru.
+- Config lama tetap berlaku: domain NS dan kedua key (FT dan
+  R18) tidak berubah, install ulang script mempertahankan
+  keduanya. Mesin FT tetap terbuka untuk aplikasi DNSTT umum
+  pada qtype TXT seperti sebelumnya.
+- Upgrade/rollback sama seperti sebelumnya: jalankan ulang
+  `slowdns.sh` (backup otomatis ke `/var/backups/`); rollback
+  kembalikan binary `slowdns` dan `slowdns-r18` dari folder
+  backup lalu restart kedua layanan.
