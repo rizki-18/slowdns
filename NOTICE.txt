@@ -1,33 +1,36 @@
 NOTICE - SlowDNS
 ================
 
-Paket ini disusun sebagai paket pemasangan
-server SlowDNS yang bisa dipakai semua aplikasi client DNSTT.
+Paket ini adalah paket pemasangan server SlowDNS R18 (v4.7.1):
+satu binary dan satu layanan di UDP 53, untuk R18VPN dan
+aplikasi client DNSTT umum.
 
 Kredit perangkat lunak:
 
 1. dnstt
-   Basis server dalam paket ini adalah dnstt, perangkat lunak
-   open source untuk tunnel DNS oleh bamsoftware (David Fifield).
+   Binary server dalam paket ini berbasis dnstt, perangkat lunak
+   tunnel DNS karya David Fifield (bamsoftware).
    Situs resmi: https://www.bamsoftware.com/software/dnstt/
    Versi basis yang dipakai: dnstt v1.20260501.0.
-   Lisensi mengikuti lisensi dnstt dari bamsoftware.
+   dnstt dirilis ke domain publik dengan CC0 1.0 Universal;
+   teks lisensinya ada di src/COPYING dalam repo ini.
 
-2. Build server sc-fast22
-   Binary slowdns-server-linux-amd64 dan slowdns-server-linux-arm64
-   dalam paket ini adalah build dnstt dengan patch "sc-fast22"
-   oleh 1FORCR. Patch ini menambahkan antara lain gerbang
-   jalur SSH/Xray/HTTP Custom dan penyetelan KCP untuk jaringan
-   seluler. Karya 1FORCR di dalam binary ini tidak diubah
-   dan tidak dikurangi; paket ini hanya mengatur cara memasang
-   dan menjalankannya.
+2. Binary SlowDNS R18
+   Binary slowdns-linux-amd64 dan slowdns-linux-arm64 dalam
+   paket ini dibangun sendiri dari sumber di folder src/ repo
+   ini, yaitu dnstt di atas yang dikembangkan lebih lanjut
+   untuk kebutuhan Rizki18_Project. Sumber lengkapnya ikut
+   diterbitkan di repo ini, jadi binary rilis bisa dibangun
+   ulang dari sumber yang sama.
 
 3. Paket slowdns
-   Installer (slowdns.sh), panduan, dan susunan paket ini dibuat
-   untuk Rizki. Binary server di dalamnya tidak menyimpan rahasia
-   apa pun dan aman dibagikan; yang rahasia hanya file server.key
-   yang dibuat di masing-masing VPS saat pemasangan. Jangan pernah
-   membagikan server.key.
+   Installer (slowdns.sh), panduan (PANDUAN.md), dan susunan
+   paket ini dibuat untuk Rizki18_Project. Binary server di
+   dalamnya tidak menyimpan rahasia apa pun dan aman dibagikan.
+   Yang rahasia hanya /etc/slowdns/privkey yang dibuat di
+   masing-masing VPS saat pemasangan; jangan pernah
+   membagikannya. Yang dibagikan ke pelanggan adalah NS,
+   /etc/slowdns/pubkey (key 64 hex), dan port UDP 53.
 
-Terima kasih kepada bamsoftware dan 1FORCR atas karya yang menjadi
-dasar paket ini.
+Terima kasih kepada David Fifield atas dnstt yang menjadi dasar
+paket ini.
