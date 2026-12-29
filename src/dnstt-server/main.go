@@ -1532,7 +1532,7 @@ func computeMaxEncodedPayload(limit int) int {
 	return low
 }
 
-func run(h *gabunganHandler, dnsConn net.PacketConn) error {
+func run(h *serverHandler, dnsConn net.PacketConn) error {
 	defer dnsConn.Close()
 
 	log.Printf("%s pubkey %x", h.name, noise.PubkeyFromPrivkey(h.privkey))
@@ -1590,7 +1590,7 @@ func run(h *gabunganHandler, dnsConn net.PacketConn) error {
 	// resolver path saturated on query count instead of bytes.
 	// Parallel loops each hold their query longer, filling
 	// fuller bundles per response. Shared state is already
-	// mutex-guarded (clientStates, gabunganConn.WriteTo, turbotunnel
+	// mutex-guarded (clientStates, serverConn.WriteTo, turbotunnel
 	// queues); KCP tolerates the response reordering.
 	for i := 0; i < 4; i++ {
 		go func() {
@@ -1683,7 +1683,7 @@ func main() {
 	var nsNameStr string
 
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), `slowdns-gabungan — SlowDNS 1FTunnel + DNSTT (fork dnstt CC0)
+		fmt.Fprintf(flag.CommandLine.Output(), `slowdns-server — SlowDNS 1FTunnel + DNSTT (fork dnstt CC0)
 
 Usage:
   %[1]s -gen-key -privkey-file PRIVKEYFILE -pubkey-file PUBKEYFILE
@@ -1717,7 +1717,7 @@ Usage:
 	flag.StringVar(&nsNameStr, "ns-name", "", "public hostname of this server for apex NS/SOA answers (e.g. ssh-sg.example.com)")
 	flag.Parse()
 	log.SetFlags(log.LstdFlags | log.LUTC)
-	log.Printf("slowdns-gabungan (dnstt 1.20260501.0, CC0)")
+	log.Printf("slowdns-server (dnstt 1.20260501.0, CC0)")
 
 	if genKey {
 		if flag.NArg() != 0 || privkeyString != "" || udpAddr != "" {
@@ -1773,8 +1773,8 @@ Usage:
 	if hcDomain == "" && xrayDomain == "" && recordType != "auto" && recordType != "1f" {
 		mainMode = recordType
 	}
-	handlers := []*gabunganHandler{
-		{name: "main", domain: mainDomain, privkey: mainKey, upstream: upstream, mode: mainMode, queue: make(chan gabunganPacket, 2048)},
+	handlers := []*serverHandler{
+		{name: "main", domain: mainDomain, privkey: mainKey, upstream: upstream, mode: mainMode, queue: make(chan serverPacket, 2048)},
 	}
 	add := func(name, domainStr, keyFile, up, mode string, r map[string]string) {
 		if domainStr == "" {
@@ -1792,8 +1792,8 @@ Usage:
 		if up == "" {
 			up = upstream
 		}
-		handlers = append(handlers, &gabunganHandler{name: name, domain: d, privkey: key,
-			upstream: up, routes: r, mode: mode, queue: make(chan gabunganPacket, 2048)})
+		handlers = append(handlers, &serverHandler{name: name, domain: d, privkey: key,
+			upstream: up, routes: r, mode: mode, queue: make(chan serverPacket, 2048)})
 	}
 	if hcForward != "" && hcDomain != "" {
 		d, err := dns.ParseName(hcDomain)
@@ -1801,7 +1801,7 @@ Usage:
 			fmt.Fprintf(os.Stderr, "invalid hc domain %+q: %v\n", hcDomain, err)
 			os.Exit(1)
 		}
-		handlers = append(handlers, &gabunganHandler{name: "hc", domain: d, forward: hcForward})
+		handlers = append(handlers, &serverHandler{name: "hc", domain: d, forward: hcForward})
 		log.Printf("hc forward %s -> %s", hcDomain, hcForward)
 	} else {
 		add("hc", hcDomain, hcPrivkeyFile, hcUpstream, "hc", nil)
@@ -1817,7 +1817,7 @@ Usage:
 			fmt.Fprintf(os.Stderr, "invalid dnstt domain %+q: %v\n", dnsttDomain, err)
 			os.Exit(1)
 		}
-		handlers = append(handlers, &gabunganHandler{name: "dnstt", domain: d, forward: dnsttForwards[i]})
+		handlers = append(handlers, &serverHandler{name: "dnstt", domain: d, forward: dnsttForwards[i]})
 		log.Printf("dnstt forward %s -> %s", dnsttDomain, dnsttForwards[i])
 	}
 
@@ -1848,8 +1848,8 @@ Usage:
 			continue
 		}
 		log.Printf("handler %s domain %s mode %s upstream %s", h.name, h.domain, h.mode, h.upstream)
-		go func(h *gabunganHandler) {
-			if err := run(h, &gabunganConn{h: h, real: dnsConn, mu: &mu}); err != nil {
+		go func(h *serverHandler) {
+			if err := run(h, &serverConn{h: h, real: dnsConn, mu: &mu}); err != nil {
 				log.Printf("%s: %v", h.name, err)
 			}
 		}(h)

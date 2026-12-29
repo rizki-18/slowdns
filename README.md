@@ -1,4 +1,4 @@
-# SlowDNS Gabungan R18
+# SlowDNS R18
 
 Satu binary SlowDNS untuk ekosistem Rizki18_Project. Sejak v4.7
 susunan lama FT + R18 + demux (tiga proses) diganti satu binary
@@ -67,8 +67,8 @@ jalur Xray (dan NS opsional lain) menunjuk ke host VPS.
 ## Build sendiri
 
     cd src
-    GOOS=linux GOARCH=amd64 go build -trimpath -o ../slowdns-gabungan-linux-amd64 ./dnstt-server
-    GOOS=linux GOARCH=arm64 go build -trimpath -o ../slowdns-gabungan-linux-arm64 ./dnstt-server
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../slowdns-linux-amd64 ./dnstt-server
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../slowdns-linux-arm64 ./dnstt-server
 
 ## Catatan
 
