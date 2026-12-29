@@ -1,33 +1,82 @@
-# SlowDNS R18VPN — FT + R18 Otomatis
+# SlowDNS Gabungan R18
 
-Satu installer otomatis memasang **kedua mesin + demux**, tanpa
-pertanyaan pilihan mesin. Satu domain NS ditanyakan/dibaca:
+Satu binary SlowDNS untuk ekosistem Rizki18_Project. Sejak v4.7
+susunan lama FT + R18 + demux (tiga proses) diganti satu binary
+dan satu layanan yang dengar di UDP 53. Paket dipilah dari suffix
+nameserver, suffix terpanjang yang cocok menang.
 
-- **Ns FT** = `<domain>` — `slowdns` (dnstt umum) UDP 5300, terbuka
-  untuk semua aplikasi DNSTT. Key FT adalah pubkey di
-  `/etc/slowdns/server.pub`.
-- **Ns R18** = `r18.<domain>` — `slowdns-r18` UDP 5301, pasangan
-  R18VPN. Key R18 di `/etc/slowdns-r18/server.key` (rahasia, jangan
-  disebar).
-- **demux** UDP 5353 memilah akhiran Ns R18 ke mesin R18, selebihnya
-  ke FT. Redirect UDP 53 -> 5353, jadi Port untuk klien **53**.
+Jalur yang dilayani:
 
-Pasang di VPS (idempoten, aman dijalankan berulang; install ulang
-mempertahankan kedua key):
+- **SSH** — 1FTunnel, R18VPN, dan aplikasi DNSTT umum, diteruskan
+  ke Dropbear loopback.
+- **Xray** — 1FTunnel Xray, dipilah dari path WebSocket
+  `/vless`, `/vmess`, `/trojan`.
+- **DeemXray** — diteruskan mentah ke inbound DNSTT Xray.
+- **HTTP Custom / Surya** — slot forward mentah ke binary resmi
+  loopback, karena aplikasi itu punya autentikasi identitas
+  tambahan yang tidak direplikasi di sini.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/rizki-18/slowdns/main/slowdns.sh -o slowdns.sh
-bash slowdns.sh
-bash slowdns.sh status
-```
+Query yang diterima: SVCB, HTTPS, DNSKEY, TXT, NULL, A, AAAA, NS,
+CNAME, MX, SRV. Query SVCB dan HTTPS penting di jaringan seluler
+yang menyaring query TXT bernama panjang.
 
-Non-interaktif: `SLOWDNS_DOMAIN=ssh-ns.domainkamu.eu.cc bash slowdns.sh`.
+Key SlowDNS sekarang satu: 64 hex. Key FT lama dipertahankan saat
+upgrade, jadi config pelanggan yang sudah tersebar tetap jalan.
+Key R18 48 hex lama tidak didukung lagi, mesin R18 sudah dihapus
+dari server dan aplikasi, hanya dnstt.
 
-Sesudah instalasi berhasil installer menampilkan keterangan
-Ns FT, Ns R18, Key FT, Key R18, dan Port 53.
+Berbasis dnstt karya David Fifield (CC0, lihat `src/COPYING`) yang
+dikembangkan lebih lanjut untuk kebutuhan R18: pemilah
+multi-domain, cache query duplikat, jawaban poll cepat, dan ukuran
+respons adaptif yang aman untuk jaringan seluler. Sumber lengkap
+ada di folder `src/`, binary rilis dibangun dari sumber itu untuk
+amd64 dan arm64.
 
-Domain NS dan subdomain `r18.`-nya harus didelegasikan ke VPS.
-Domain lama `staging.<domain>` dikenali dan dipindah menjadi
-`r18.<domain>` tanpa mengganti key. Upstream bawaan Dropbear
-`127.0.0.1:109`. Binary amd64 dan dnstt arm64 terverifikasi SHA256SUMS; arm64
-belum tersedia untuk r18/demux.
+## Pasang
+
+    bash slowdns.sh install
+
+Installer berwarna dan bernomor langkah: memeriksa arsitektur,
+menentukan nameserver, mengambil binary dan memeriksa SHA-256,
+mencadangkan susunan lama, memasang binary dan key, membersihkan
+layanan lama dan aturan UDP, lalu menyalakan dan memeriksa
+layanan. Banner sukses hanya tampil bila layanan benar-benar
+aktif.
+
+Non-interaktif:
+
+    SLOWDNS_DOMAIN=ns.contoh.id \
+    SLOWDNS_XRAY_DOMAIN=ns-xray.contoh.id \
+    SLOWDNS_NS_NAME=ssh.contoh.id \
+    bash slowdns.sh install
+
+Variabel lain: `SLOWDNS_UPSTREAM`, `SLOWDNS_XRAY_ROUTE`,
+`SLOWDNS_DNSTT_DOMAIN` + `SLOWDNS_DNSTT_FORWARD`,
+`SLOWDNS_HC_DOMAIN` + `SLOWDNS_HC_FORWARD`,
+`SLOWDNS_SURYA_DOMAIN` + `SLOWDNS_SURYA_FORWARD`,
+`SLOWDNS_LOCAL_DIR` untuk ambil binary dari folder lokal.
+
+Record DNS yang harus dibuat di Cloudflare: NS jalur SSH dan NS
+jalur Xray (dan NS opsional lain) menunjuk ke host VPS.
+
+## Perintah lain
+
+    bash slowdns.sh status      keadaan, NS, dan key
+    bash slowdns.sh uninstall   hapus layanan, key dicadangkan
+
+## Build sendiri
+
+    cd src
+    GOOS=linux GOARCH=amd64 go build -trimpath -o ../slowdns-gabungan-linux-amd64 ./dnstt-server
+    GOOS=linux GOARCH=arm64 go build -trimpath -o ../slowdns-gabungan-linux-arm64 ./dnstt-server
+
+## Catatan
+
+- Tidak ada update otomatis, tidak ada telemetri, tidak ada
+  panggilan keluar selain upstream yang dikonfigurasi operator.
+- Jawaban poll kosong dikirim langsung berisi satu record kosong
+  sesuai qtype, supaya probe klien tidak timeout.
+- Ukuran respons downstream mulai dari ukuran aman dan naik hanya
+  bila ACK membuktikan respons sebelumnya sampai.
+- Layanan jalan sebagai user khusus `slowdns`, bukan root.
+- Lisensi: CC0 1.0, lihat `src/COPYING`.

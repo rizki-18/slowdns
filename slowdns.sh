@@ -1,141 +1,234 @@
 #!/bin/bash
-# SlowDNS resmi R18VPN — otomatis memasang kedua mesin + demux:
-#   FT (dnstt umum) : slowdns UDP 5300, Ns FT = <domain>,
-#      terbuka untuk semua aplikasi DNSTT.
-#   R18             : slowdns-r18 UDP 5301, Ns R18 = r18.<domain>,
-#      pasangan R18VPN.
-#   demux           : r18dns-demux UDP 5353 memilah akhiran Ns R18
-#      ke R18, selebihnya ke FT. Redirect UDP 53 -> 5353.
-# Satu domain NS ditanyakan/dibaca; install ulang mempertahankan
-# kedua key. Domain lama staging.<domain> dikenali dan dipindah
-# menjadi r18.<domain> tanpa mengganti key.
-# Non-interaktif: SLOWDNS_DOMAIN=ssh-ns...
-# Generasi v4.5: qtype gabungan di kedua mesin (R18 dan FT/dnstt
-# sama-sama melayani Auto/TXT/DHCID/AAAA/NULL/NS/CNAME/MX/SRV/A;
-# ember besar downstream v4.4 tetap: total jawaban <=1100 B,
-# payload DHCID 871 B / TXT 512 B, fallback 420 B).
-# Kompatibel klien lama (qtype/format lama tetap jalan persis);
-# qtype baru butuh R18VPN v1.6.63+. Key/domain lama tetap dipakai.
+# SlowDNS Gabungan R18 v4.7 — satu binary, satu layanan, UDP 53.
+#
+# Menggantikan susunan lama FT + R18 + demux (tiga proses).
+# Jalur yang dilayani satu binary ini:
+#   SSH    : 1FTunnel / R18VPN / aplikasi DNSTT umum -> Dropbear 109
+#   Xray   : 1FTunnel Xray, dipilah path /vless /vmess /trojan
+#   DeemXray: diteruskan mentah ke inbound DNSTT Xray (bila diatur)
+#   HC/Surya: slot forward mentah ke binary resmi loopback (bila diatur)
+# Query: SVCB, HTTPS, DNSKEY, TXT, NULL, A, AAAA, NS, CNAME, MX, SRV.
+# Key 64 hex lama (FT) dipertahankan saat upgrade, jadi config
+# pelanggan yang sudah tersebar tetap jalan. Key R18 48 hex lama
+# tidak didukung lagi (mesin R18 dihapus, hanya dnstt).
+#
+# Pakai:
+#   slowdns.sh install     pasang / upgrade (bawaan)
+#   slowdns.sh status      lihat keadaan + NS + key
+#   slowdns.sh uninstall   hapus layanan (key dicadangkan)
+#
+# Non-interaktif lewat variabel lingkungan:
+#   SLOWDNS_DOMAIN=ns.contoh.id            NS jalur SSH (wajib bila baru)
+#   SLOWDNS_XRAY_DOMAIN=ns-xray.contoh.id  NS jalur Xray (bawaan: xray.<domain>)
+#   SLOWDNS_NS_NAME=ssh.contoh.id          nama host server untuk jawaban NS/SOA
+#   SLOWDNS_UPSTREAM=127.0.0.1:109         upstream SSH
+#   SLOWDNS_XRAY_ROUTE=/vless=127.0.0.1:8001,/vmess=127.0.0.1:8000,/trojan=127.0.0.1:8002
+#   SLOWDNS_DNSTT_DOMAIN=dnstt.contoh.id   NS DeemXray (opsional)
+#   SLOWDNS_DNSTT_FORWARD=127.0.0.1:5353   tujuan forward DeemXray
+#   SLOWDNS_HC_DOMAIN=slow.contoh.id       NS HTTP Custom (opsional)
+#   SLOWDNS_HC_FORWARD=127.0.0.1:5301      binary HC resmi loopback
+#   SLOWDNS_SURYA_DOMAIN=surya.contoh.id   NS Surya (opsional)
+#   SLOWDNS_SURYA_FORWARD=127.0.0.1:5302   binary Surya resmi loopback
+#   SLOWDNS_LOCAL_DIR=/path                ambil binary dari folder lokal
+#                                          (uji/offline), bukan dari repo
 set -euo pipefail
 REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/rizki-18/slowdns/main}"
-CONF_LIVE=/etc/slowdns
-CONF_R18=/etc/slowdns-r18
-UPSTREAM="${SLOWDNS_UPSTREAM:-127.0.0.1:109}"
+CONF=/etc/slowdns-gabungan
+BIN=/usr/local/bin/slowdns-gabungan
+UNIT=/etc/systemd/system/slowdns-gabungan.service
+VERSI="4.7"
 
-[ "$(id -u)" = "0" ] || { echo "Jalankan sebagai root."; exit 1; }
+# Warna, mati sendiri bila bukan terminal.
+if [ -t 1 ]; then
+  HIJAU=$'\033[1;32m'; KUNING=$'\033[1;33m'; MERAH=$'\033[1;31m'
+  BIRU=$'\033[1;36m'; TEBAL=$'\033[1m'; MATI=$'\033[0m'
+else
+  HIJAU=""; KUNING=""; MERAH=""; BIRU=""; TEBAL=""; MATI=""
+fi
+langkah() { printf '%s[%s/7]%s %s\n' "$BIRU" "$1" "$MATI" "$2"; }
+ok()      { printf '  %s✓%s %s\n' "$HIJAU" "$MATI" "$1"; }
+ingat()   { printf '  %s⚠%s %s\n' "$KUNING" "$MATI" "$1"; }
+gagal()   { printf '  %s✗%s %s\n' "$MERAH" "$MATI" "$1" >&2; exit 1; }
 
-# Key R18 adalah kunci rahasia bersama: di status hanya ditampilkan
-# tersamar (6 awal + 6 akhir). Key utuh hanya bila diminta eksplisit
-# untuk membuat akun: SLOWDNS_TAMPIL_KEY=1 slowdns.sh status
-samarkan_key() {
-  local k="$1"
-  if [ "${SLOWDNS_TAMPIL_KEY:-}" = "1" ] || [ "${#k}" -le 12 ]; then
-    printf '%s' "$k"
-  else
-    printf '%s…%s (tersamar; SLOWDNS_TAMPIL_KEY=1 untuk key utuh)' "${k:0:6}" "${k: -6}"
-  fi
-}
+[ "$(id -u)" = "0" ] || gagal "Jalankan sebagai root."
+
+baca_file() { [ -f "$1" ] && head -n1 "$1" | tr -d ' \t\r\n' || true; }
+
 keterangan() {
-  local ns_ft ns_r18 key_r18
-  ns_ft="$(cat $CONF_LIVE/domain 2>/dev/null || echo '-')"
-  ns_r18="$(cat $CONF_R18/domain 2>/dev/null || echo '-')"
-  key_r18="$(cat $CONF_R18/server.key 2>/dev/null || echo '-')"
   echo "=============================================="
-  echo "           SlowDNS FT + R18 Terpasang"
+  printf '  %sSlowDNS Gabungan R18 v%s%s\n' "$TEBAL" "$VERSI" "$MATI"
   echo "=============================================="
-  echo "Ns FT     : $ns_ft"
-  echo "Ns R18  : $ns_r18"
-  echo "Key FT   : $(cat $CONF_LIVE/server.pub 2>/dev/null || echo '-')"
-  echo "Key R18 : $(samarkan_key "$key_r18")"
-  echo "Port        : 53"
+  echo "NS SSH    : $(baca_file $CONF/domain)"
+  echo "NS Xray   : $(baca_file $CONF/xray-domain)"
+  [ -n "$(baca_file $CONF/dnstt-domain)" ] && echo "NS DeemXray: $(baca_file $CONF/dnstt-domain)"
+  [ -n "$(baca_file $CONF/hc-domain)" ] && echo "NS HC     : $(baca_file $CONF/hc-domain)"
+  [ -n "$(baca_file $CONF/surya-domain)" ] && echo "NS Surya  : $(baca_file $CONF/surya-domain)"
+  echo "Key       : $(baca_file $CONF/pubkey)"
+  echo "Port      : UDP 53 (satu binary, satu layanan)"
+  echo "Query     : SVCB HTTPS DNSKEY TXT NULL A AAAA NS CNAME MX SRV"
   echo "=============================================="
-  echo "FT untuk aplikasi DNSTT umum, R18 khusus R18VPN."
-  echo "Generasi v4.5: qtype gabungan kedua mesin; qtype baru wajib R18VPN v1.6.63+ (klien lama tetap jalan)."
+  echo "Record DNS yang harus ada di Cloudflare: NS di atas"
+  echo "menunjuk ke host VPS ini."
 }
 
 status() {
-  local ada=0
-  if [ -f /etc/systemd/system/slowdns.service ] || [ -f /etc/systemd/system/slowdns-r18.service ]; then
-    ada=1
+  if [ -f "$UNIT" ]; then
     keterangan
-    [ -f /etc/systemd/system/slowdns.service ] && \
-      echo "FT    : $(systemctl is-active slowdns 2>/dev/null || echo mati)  port 5300"
-    [ -f /etc/systemd/system/slowdns-r18.service ] && \
-      echo "R18   : $(systemctl is-active slowdns-r18 2>/dev/null || echo mati)  port 5301"
-    [ -f /etc/systemd/system/slowdns-r18-demux.service ] && \
-      echo "demux : $(systemctl is-active slowdns-r18-demux 2>/dev/null || echo mati)  port 5353 (redirect UDP 53)"
+    local st
+    st="$(systemctl is-active slowdns-gabungan 2>/dev/null || echo mati)"
+    if [ "$st" = "active" ]; then ok "Layanan slowdns-gabungan: aktif"
+    else ingat "Layanan slowdns-gabungan: $st"; fi
+  else
+    ingat "SlowDNS gabungan belum terpasang."
   fi
-  [ "$ada" = 1 ] || echo "SlowDNS belum terpasang."
+}
+
+uninstall() {
+  langkah 1 "Mencadangkan key dan konfigurasi"
+  local ts bk
+  ts="$(date +%Y%m%d-%H%M%S)"; bk="/var/backups/slowdns-gabungan-hapus-$ts"
+  mkdir -p "$bk"; chmod 700 "$bk"
+  [ -d "$CONF" ] && cp -a "$CONF" "$bk/etc-slowdns-gabungan" || true
+  [ -e "$BIN" ] && cp -a "$BIN" "$bk/" || true
+  ok "Cadangan: $bk"
+  langkah 2 "Menghentikan layanan"
+  systemctl disable --now slowdns-gabungan >/dev/null 2>&1 || true
+  ok "Layanan berhenti"
+  langkah 3 "Menghapus unit, binary, dan konfigurasi"
+  rm -f "$UNIT" "$BIN"
+  rm -rf /etc/systemd/system/slowdns-gabungan.service.d
+  rm -rf "$CONF"
+  systemctl daemon-reload
+  ok "Bersih. Key lama tetap ada di cadangan bila mau dipasang lagi."
 }
 
 case "${1:-install}" in
   status) status; exit 0 ;;
+  uninstall|hapus) uninstall; exit 0 ;;
   install|pasang) ;;
-  *) echo "Pakai: $0 [install|status]"; exit 1 ;;
+  *) echo "Pakai: $0 [install|status|uninstall]"; exit 1 ;;
 esac
 
-# Otomatis kedua mesin + demux, tanpa pertanyaan pilihan mesin.
-DOMAIN="${SLOWDNS_DOMAIN:-}"
-[ -z "$DOMAIN" ] && [ -f "$CONF_LIVE/domain" ] && DOMAIN="$(head -n1 $CONF_LIVE/domain | tr -d ' \t\r\n')"
-[ -z "$DOMAIN" ] && [ -f "$CONF_R18/domain" ] && DOMAIN="$(head -n1 $CONF_R18/domain | tr -d ' \t\r\n')"
-# Kenali awalan lama staging. dan awalan baru r18.; domain utama tanpa awalan.
-case "$DOMAIN" in staging.*) DOMAIN="${DOMAIN#staging.}" ;; r18.*) DOMAIN="${DOMAIN#r18.}" ;; esac
-[ -z "$DOMAIN" ] && read -r -p "Domain NS (contoh ssh-ns.domainkamu.eu.cc): " DOMAIN
-case "$DOMAIN" in staging.*) DOMAIN="${DOMAIN#staging.}" ;; r18.*) DOMAIN="${DOMAIN#r18.}" ;; esac
-case "$DOMAIN" in *.*) ;; *) echo "Domain NS tidak sah."; exit 1;; esac
-DOMAIN_R18="${SLOWDNS_R18_DOMAIN:-r18.$DOMAIN}"
-case "$DOMAIN_R18" in staging.*) DOMAIN_R18="r18.${DOMAIN_R18#staging.}" ;; esac
+printf '%sSlowDNS Gabungan R18 v%s — satu binary, UDP 53%s\n' "$TEBAL" "$VERSI" "$MATI"
 
+langkah 1 "Memeriksa arsitektur"
 case "$(uname -m)" in
   x86_64|amd64) ARCH=amd64 ;;
-  aarch64|arm64)
-    echo "SlowDNS belum bisa dipasang di arm64: binary demux (r18dns-demux) untuk arm64 belum tersedia."
-    echo "Pakai VPS x86_64/amd64 untuk SlowDNS FT+R18+demux."
-    exit 1 ;;
-  *) echo "Arsitektur tidak didukung: $(uname -m)"; exit 1 ;;
+  aarch64|arm64) ARCH=arm64 ;;
+  *) gagal "Arsitektur $(uname -m) tidak didukung. SlowDNS gabungan hanya untuk amd64 dan arm64." ;;
 esac
-FILES="slowdns-dnstt-linux-$ARCH slowdns-r18-linux-$ARCH r18dns-demux-linux-$ARCH"
+ok "Arsitektur $ARCH didukung"
 
+langkah 2 "Menentukan nameserver"
+DOMAIN="${SLOWDNS_DOMAIN:-}"
+[ -z "$DOMAIN" ] && DOMAIN="$(baca_file $CONF/domain)"
+[ -z "$DOMAIN" ] && DOMAIN="$(baca_file /etc/slowdns/domain)"
+case "$DOMAIN" in staging.*) DOMAIN="${DOMAIN#staging.}" ;; r18.*) DOMAIN="${DOMAIN#r18.}" ;; esac
+[ -z "$DOMAIN" ] && read -r -p "Domain NS jalur SSH (contoh ns.domainkamu.eu.cc): " DOMAIN
+case "$DOMAIN" in *.*) ;; *) gagal "Domain NS tidak sah: $DOMAIN" ;; esac
+XRAY_DOMAIN="${SLOWDNS_XRAY_DOMAIN:-$(baca_file $CONF/xray-domain)}"
+[ -z "$XRAY_DOMAIN" ] && XRAY_DOMAIN="xray.$DOMAIN"
+DNSTT_DOMAIN="${SLOWDNS_DNSTT_DOMAIN:-$(baca_file $CONF/dnstt-domain)}"
+DNSTT_FORWARD="${SLOWDNS_DNSTT_FORWARD:-$(baca_file $CONF/dnstt-forward)}"
+HC_DOMAIN="${SLOWDNS_HC_DOMAIN:-$(baca_file $CONF/hc-domain)}"
+HC_FORWARD="${SLOWDNS_HC_FORWARD:-$(baca_file $CONF/hc-forward)}"
+SURYA_DOMAIN="${SLOWDNS_SURYA_DOMAIN:-$(baca_file $CONF/surya-domain)}"
+SURYA_FORWARD="${SLOWDNS_SURYA_FORWARD:-$(baca_file $CONF/surya-forward)}"
+NS_NAME="${SLOWDNS_NS_NAME:-$(baca_file $CONF/ns-name)}"
+[ -z "$NS_NAME" ] && NS_NAME="$(hostname -f 2>/dev/null || hostname)"
+UPSTREAM="${SLOWDNS_UPSTREAM:-127.0.0.1:109}"
+XRAY_ROUTE="${SLOWDNS_XRAY_ROUTE:-/vless=127.0.0.1:8001,/vmess=127.0.0.1:8000,/trojan=127.0.0.1:8002}"
+ok "NS SSH $DOMAIN, NS Xray $XRAY_DOMAIN"
+[ -n "$DNSTT_DOMAIN" ] && ok "NS DeemXray $DNSTT_DOMAIN -> $DNSTT_FORWARD"
+[ -n "$HC_DOMAIN" ] && ok "NS HC $HC_DOMAIN -> ${HC_FORWARD:-handler sendiri}"
+[ -n "$SURYA_DOMAIN" ] && ok "NS Surya $SURYA_DOMAIN -> $SURYA_FORWARD"
+
+langkah 3 "Mengambil binary dan memeriksa SHA-256"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-curl -fsSL --retry 3 -o "$TMP/SHA256SUMS" "$REPO_RAW/SHA256SUMS"
-for f in $FILES; do
-  curl -fsSL --retry 3 -o "$TMP/$f" "$REPO_RAW/$f"
-  (cd "$TMP" && grep " $f\$" SHA256SUMS | sha256sum -c -)
-done
+FILE="slowdns-gabungan-linux-$ARCH"
+if [ -n "${SLOWDNS_LOCAL_DIR:-}" ]; then
+  cp "$SLOWDNS_LOCAL_DIR/$FILE" "$TMP/$FILE"
+  cp "$SLOWDNS_LOCAL_DIR/SHA256SUMS" "$TMP/SHA256SUMS"
+else
+  curl -fsSL --retry 3 -o "$TMP/SHA256SUMS" "$REPO_RAW/SHA256SUMS"
+  curl -fsSL --retry 3 -o "$TMP/$FILE" "$REPO_RAW/$FILE"
+fi
+(cd "$TMP" && grep " $FILE\$" SHA256SUMS | sha256sum -c - >/dev/null) \
+  || gagal "SHA-256 binary tidak cocok. Berhenti, tidak dipasang."
+ok "Binary $FILE cocok SHA-256"
 
-TS="$(date +%Y%m%d-%H%M%S)"; BK="/var/backups/slowdns-rapi-$TS"
+langkah 4 "Mencadangkan susunan lama"
+TS="$(date +%Y%m%d-%H%M%S)"; BK="/var/backups/slowdns-gabungan-$TS"
 mkdir -p "$BK"; chmod 700 "$BK"
-for f in /usr/local/bin/slowdns /usr/local/bin/slowdns-r18 /usr/local/bin/r18dns-demux \
-         /etc/systemd/system/slowdns.service /etc/systemd/system/slowdns-r18.service \
+for f in "$BIN" /usr/local/bin/slowdns /usr/local/bin/slowdns-r18 \
+         /usr/local/bin/r18dns-demux "$UNIT" \
+         /etc/systemd/system/slowdns.service \
+         /etc/systemd/system/slowdns-r18.service \
          /etc/systemd/system/slowdns-r18-demux.service; do
   [ -e "$f" ] && cp -a "$f" "$BK/" || true
 done
-[ -d "$CONF_LIVE" ] && cp -a "$CONF_LIVE" "$BK/etc-slowdns" || true
-[ -d "$CONF_R18" ] && cp -a "$CONF_R18" "$BK/etc-slowdns-r18" || true
+[ -d "$CONF" ] && cp -a "$CONF" "$BK/etc-slowdns-gabungan" || true
+[ -d /etc/slowdns ] && cp -a /etc/slowdns "$BK/etc-slowdns" || true
+[ -d /etc/slowdns-r18 ] && cp -a /etc/slowdns-r18 "$BK/etc-slowdns-r18" || true
 iptables-save > "$BK/iptables.rules" 2>/dev/null || true
+ok "Cadangan: $BK"
 
-if true; then # FT (dnstt umum)
-  id slowdns >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin slowdns
-  mkdir -p "$CONF_LIVE"; chown root:slowdns "$CONF_LIVE"; chmod 750 "$CONF_LIVE"
-  install -m 755 "$TMP/slowdns-dnstt-linux-$ARCH" /usr/local/bin/slowdns
-  printf '%s\n' "$DOMAIN" > "$CONF_LIVE/domain"
-  if [ ! -s "$CONF_LIVE/server.key" ]; then
-    /usr/local/bin/slowdns -gen-key -privkey-file "$CONF_LIVE/server.key" -pubkey-file "$CONF_LIVE/server.pub"
-  fi
-  chown slowdns:slowdns "$CONF_LIVE/server.key"; chmod 600 "$CONF_LIVE/server.key"
-  cat > /etc/systemd/system/slowdns.service <<EOF
+langkah 5 "Memasang binary dan key (key lama dipertahankan)"
+id slowdns >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin slowdns
+mkdir -p "$CONF"; chown root:slowdns "$CONF"; chmod 750 "$CONF"
+install -m 755 "$TMP/$FILE" "$BIN.new"
+mv -f "$BIN.new" "$BIN"
+# Key: yang sudah ada menang. Urutan: gabungan, lalu FT lama.
+if [ ! -s "$CONF/privkey" ] && [ -s /etc/slowdns/server.key ]; then
+  cp /etc/slowdns/server.key "$CONF/privkey"
+  [ -s /etc/slowdns/server.pub ] && cp /etc/slowdns/server.pub "$CONF/pubkey" || true
+  ok "Key FT lama dipakai lagi, config pelanggan tidak berubah"
+fi
+if [ ! -s "$CONF/privkey" ]; then
+  "$BIN" -gen-key -privkey-file "$CONF/privkey" -pubkey-file "$CONF/pubkey"
+  ok "Keypair baru dibuat"
+else
+  ok "Key yang sudah ada dipertahankan"
+fi
+chown slowdns:slowdns "$CONF/privkey"; chmod 600 "$CONF/privkey"
+[ -f "$CONF/pubkey" ] && chmod 644 "$CONF/pubkey" || true
+printf '%s\n' "$DOMAIN" > "$CONF/domain"
+printf '%s\n' "$XRAY_DOMAIN" > "$CONF/xray-domain"
+printf '%s\n' "$NS_NAME" > "$CONF/ns-name"
+printf '%s\n' "$DNSTT_DOMAIN" > "$CONF/dnstt-domain"
+printf '%s\n' "$DNSTT_FORWARD" > "$CONF/dnstt-forward"
+printf '%s\n' "$HC_DOMAIN" > "$CONF/hc-domain"
+printf '%s\n' "$HC_FORWARD" > "$CONF/hc-forward"
+printf '%s\n' "$SURYA_DOMAIN" > "$CONF/surya-domain"
+printf '%s\n' "$SURYA_FORWARD" > "$CONF/surya-forward"
+
+# Alamat dengar: IP utama VPS, supaya tidak bentrok dengan
+# systemd-resolved yang memegang 127.0.0.53:53.
+BIND_IP="${SLOWDNS_BIND_IP:-}"
+[ -z "$BIND_IP" ] && BIND_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -n1)"
+[ -z "$BIND_IP" ] && BIND_IP="0.0.0.0"
+
+ARGS="-ns-name $NS_NAME -udp $BIND_IP:53 -mtu 1232 -privkey-file $CONF/privkey"
+ARGS="$ARGS -xray-domain $XRAY_DOMAIN -xray-route $XRAY_ROUTE"
+[ -n "$DNSTT_DOMAIN" ] && [ -n "$DNSTT_FORWARD" ] && \
+  ARGS="$ARGS -dnstt-domain $DNSTT_DOMAIN -dnstt-forward $DNSTT_FORWARD"
+if [ -n "$HC_DOMAIN" ]; then
+  ARGS="$ARGS -hc-domain $HC_DOMAIN"
+  [ -n "$HC_FORWARD" ] && ARGS="$ARGS -hc-forward $HC_FORWARD"
+fi
+[ -n "$SURYA_DOMAIN" ] && [ -n "$SURYA_FORWARD" ] && \
+  ARGS="$ARGS -dnstt-domain $SURYA_DOMAIN -dnstt-forward $SURYA_FORWARD"
+
+cat > "$UNIT" <<EOF
 [Unit]
-Description=SlowDNS server (dnstt) - terbuka untuk semua aplikasi
+Description=SlowDNS Gabungan R18 (satu binary, UDP 53)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=slowdns
-ExecStart=/usr/local/bin/slowdns -udp :5300 -privkey-file $CONF_LIVE/server.key -mtu 1232 -record-queue 2048 $DOMAIN $UPSTREAM
-Environment=SLOWDNS_KCP_WINDOW=3072
-Environment=SLOWDNS_KCP_INTERVAL=10
-Environment=SLOWDNS_KCP_ACK_NODELAY=1
-Environment=GOGC=300
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+ExecStart=$BIN $ARGS $DOMAIN $UPSTREAM
 Restart=always
 RestartSec=3
 LimitNOFILE=65535
@@ -143,67 +236,41 @@ LimitNOFILE=65535
 [Install]
 WantedBy=multi-user.target
 EOF
-fi
+ok "Layanan slowdns-gabungan ditulis (dengar $BIND_IP:53)"
 
-if true; then # R18
-  mkdir -p "$CONF_R18"; chmod 700 "$CONF_R18"
-  install -m 755 "$TMP/slowdns-r18-linux-$ARCH" /usr/local/bin/slowdns-r18
-  printf '%s\n' "$DOMAIN_R18" > "$CONF_R18/domain"
-  [ -s "$CONF_R18/server.key" ] || { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$CONF_R18/server.key"; echo >> "$CONF_R18/server.key"; }
-  chmod 600 "$CONF_R18/server.key"
-  cat > /etc/systemd/system/slowdns-r18.service <<EOF
-[Unit]
-Description=SlowDNS R18 (pasangan R18VPN)
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-ExecStart=/usr/local/bin/slowdns-r18 -listen :5301 -domain $DOMAIN_R18 -target $UPSTREAM -key-file $CONF_R18/server.key
-Restart=always
-RestartSec=3
-LimitNOFILE=65535
-
-[Install]
-WantedBy=multi-user.target
-EOF
-fi
-
-if true; then # demux
-  install -m 755 "$TMP/r18dns-demux-linux-$ARCH" /usr/local/bin/r18dns-demux
-  cat > /etc/systemd/system/slowdns-r18-demux.service <<EOF
-[Unit]
-Description=SlowDNS R18 DNS demux r18/FT
-After=network-online.target slowdns.service slowdns-r18.service
-Wants=network-online.target
-
-[Service]
-ExecStart=/usr/local/bin/r18dns-demux -listen :5353 -staging-suffix $DOMAIN_R18 -staging 127.0.0.1:5301 -live 127.0.0.1:5300
-Restart=always
-RestartSec=3
-LimitNOFILE=65535
-
-[Install]
-WantedBy=multi-user.target
-EOF
-  PORT=5353; UNITS="slowdns slowdns-r18 slowdns-r18-demux"
-fi
-
-# Redirect tunggal UDP 53 -> demux, idempoten.
+langkah 6 "Membersihkan susunan lama dan aturan UDP"
+# Layanan lama FT/R18/demux dimatikan; binary lamanya dibiarkan
+# di disk sebagai jalan mundur, tidak dijalankan.
+for u in slowdns slowdns-r18 slowdns-r18-demux; do
+  systemctl disable --now "$u" >/dev/null 2>&1 || true
+done
+# Redirect lama 53 -> 5300/5301/5353 dibuang.
 for p in 5300 5301 5353; do
   while iptables -t nat -C PREROUTING -p udp --dport 53 -j REDIRECT --to-ports "$p" 2>/dev/null; do
     iptables -t nat -D PREROUTING -p udp --dport 53 -j REDIRECT --to-ports "$p"
   done
 done
-iptables -t nat -I PREROUTING 1 -p udp --dport 53 -j REDIRECT --to-ports "$PORT"
-iptables -C INPUT -p udp --dport "$PORT" -j ACCEPT 2>/dev/null \
-  || iptables -I INPUT 1 -p udp --dport "$PORT" -j ACCEPT
+# Pengecualian port 53 di paling atas, supaya DNAT udp-custom
+# tidak menelan query SlowDNS.
+iptables -t nat -C PREROUTING -p udp --dport 53 -j RETURN 2>/dev/null \
+  || iptables -t nat -I PREROUTING 1 -p udp --dport 53 -j RETURN
+iptables -C INPUT -p udp --dport 53 -j ACCEPT 2>/dev/null \
+  || iptables -I INPUT 1 -p udp --dport 53 -j ACCEPT
 mkdir -p /etc/iptables
-iptables-save > /etc/iptables/rules.v4
+iptables-save > /etc/iptables/rules.v4 2>/dev/null || true
+ok "UDP 53 bebas dari DNAT udp-custom, redirect lama dibuang"
 
+langkah 7 "Menyalakan dan memeriksa layanan"
 systemctl daemon-reload
-systemctl enable $UNITS >/dev/null
-systemctl restart $UNITS
+systemctl enable slowdns-gabungan >/dev/null 2>&1
+systemctl restart slowdns-gabungan
 sleep 2
-systemctl is-active $UNITS
-echo "SlowDNS FT + R18 + demux terpasang. Backup: $BK"
-status
+if [ "$(systemctl is-active slowdns-gabungan 2>/dev/null)" = "active" ]; then
+  ok "Layanan aktif"
+else
+  journalctl -u slowdns-gabungan -n 20 --no-pager >&2 || true
+  gagal "Layanan tidak aktif. Lihat log di atas, cadangan di $BK"
+fi
+echo
+keterangan
+printf '%s✓ Selesai.%s Cadangan susunan lama: %s\n' "$HIJAU" "$MATI" "$BK"
