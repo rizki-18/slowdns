@@ -24,17 +24,29 @@ UPSTREAM="${SLOWDNS_UPSTREAM:-127.0.0.1:109}"
 
 [ "$(id -u)" = "0" ] || { echo "Jalankan sebagai root."; exit 1; }
 
+# Key R18 adalah kunci rahasia bersama: di status hanya ditampilkan
+# tersamar (6 awal + 6 akhir). Key utuh hanya bila diminta eksplisit
+# untuk membuat akun: SLOWDNS_TAMPIL_KEY=1 slowdns.sh status
+samarkan_key() {
+  local k="$1"
+  if [ "${SLOWDNS_TAMPIL_KEY:-}" = "1" ] || [ "${#k}" -le 12 ]; then
+    printf '%s' "$k"
+  else
+    printf '%s…%s (tersamar; SLOWDNS_TAMPIL_KEY=1 untuk key utuh)' "${k:0:6}" "${k: -6}"
+  fi
+}
 keterangan() {
-  local ns_ft ns_r18
+  local ns_ft ns_r18 key_r18
   ns_ft="$(cat $CONF_LIVE/domain 2>/dev/null || echo '-')"
   ns_r18="$(cat $CONF_R18/domain 2>/dev/null || echo '-')"
+  key_r18="$(cat $CONF_R18/server.key 2>/dev/null || echo '-')"
   echo "=============================================="
   echo "           SlowDNS FT + R18 Terpasang"
   echo "=============================================="
   echo "Ns FT     : $ns_ft"
   echo "Ns R18  : $ns_r18"
   echo "Key FT   : $(cat $CONF_LIVE/server.pub 2>/dev/null || echo '-')"
-  echo "Key R18 : $(cat $CONF_R18/server.key 2>/dev/null || echo '-')"
+  echo "Key R18 : $(samarkan_key "$key_r18")"
   echo "Port        : 53"
   echo "=============================================="
   echo "FT untuk aplikasi DNSTT umum, R18 khusus R18VPN."
@@ -76,7 +88,10 @@ case "$DOMAIN_R18" in staging.*) DOMAIN_R18="r18.${DOMAIN_R18#staging.}" ;; esac
 
 case "$(uname -m)" in
   x86_64|amd64) ARCH=amd64 ;;
-  aarch64|arm64) ARCH=arm64 ;;
+  aarch64|arm64)
+    echo "SlowDNS belum bisa dipasang di arm64: binary demux (r18dns-demux) untuk arm64 belum tersedia."
+    echo "Pakai VPS x86_64/amd64 untuk SlowDNS FT+R18+demux."
+    exit 1 ;;
   *) echo "Arsitektur tidak didukung: $(uname -m)"; exit 1 ;;
 esac
 FILES="slowdns-dnstt-linux-$ARCH slowdns-r18-linux-$ARCH r18dns-demux-linux-$ARCH"
